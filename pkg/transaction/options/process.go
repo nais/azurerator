@@ -24,7 +24,8 @@ func (b optionsBuilder) Process() (ProcessOptions, error) {
 	needsSynchronization := hashChanged || secretNameChanged || secretRotationDue || hasResynchronizeAnnotation || hasRotateAnnotation
 	needsAzureSynchronization := hashChanged || hasResynchronizeAnnotation
 	hasValidSecrets := tenantUnchanged && b.secrets.LatestCredentials.Valid && b.secrets.LatestCredentials.Set != nil
-	needsSecretRotation := secretNameChanged || hasRotateAnnotation || secretRotationDue
+	requestedRotation := secretNameChanged || hasRotateAnnotation
+	needsSecretRotation := requestedRotation || secretRotationDue
 	needsCleanup := !needsSecretRotation && b.config.SecretRotation.Cleanup
 
 	var validationDelay time.Duration
@@ -39,10 +40,11 @@ func (b optionsBuilder) Process() (ProcessOptions, error) {
 			CleanupOrphans: b.config.Azure.Features.CleanupOrphans.Enabled,
 		},
 		Secret: SecretOptions{
-			Rotate:          needsSecretRotation,
-			Valid:           hasValidSecrets,
-			Cleanup:         needsCleanup,
-			ValidationDelay: validationDelay,
+			Rotate:            needsSecretRotation,
+			ScheduledRotation: secretRotationDue && !requestedRotation,
+			Valid:             hasValidSecrets,
+			Cleanup:           needsCleanup,
+			ValidationDelay:   validationDelay,
 		},
 	}, nil
 }
@@ -59,9 +61,10 @@ type AzureOptions struct {
 }
 
 type SecretOptions struct {
-	Rotate  bool
-	Valid   bool
-	Cleanup bool
+	Rotate            bool
+	ScheduledRotation bool
+	Valid             bool
+	Cleanup           bool
 	// ValidationDelay is the time left before credential validation and cleanup resume after a rotation.
 	// Cleanup writes that closely follow rotation writes can overwrite them in Graph.
 	ValidationDelay time.Duration

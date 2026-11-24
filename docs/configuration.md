@@ -79,6 +79,7 @@ Additionally, one of the following authentication methods must be configured:
 | `--probes-address`                                      | string   | `:8081`            | Health probe listener bind address                                          |
 | `--secret-rotation.cleanup`                             | bool     | `true`             | Clean up unused credentials between rotations                               |
 | `--secret-rotation.max-age`                             | duration | `2880h`            | Rotation interval; must be greater than zero and at most `8736h` (364 days) |
+| `--secret-rotation.scheduled-attempt-interval`          | duration | `30s`              | Minimum time between scheduled rotation attempts across all applications handled by this controller; explicit rotations and repairs are not limited; `0s` disables the limit |
 | `--validations.tenant.required`                         | bool     | `false`            | Only process resources that have a tenant defined in the spec               |
 
 ## Example Configuration (YAML)

@@ -120,8 +120,9 @@ type LeaderElection struct {
 }
 
 type SecretRotation struct {
-	MaxAge  time.Duration `json:"max-age"`
-	Cleanup bool          `json:"cleanup"`
+	MaxAge                   time.Duration `json:"max-age"`
+	Cleanup                  bool          `json:"cleanup"`
+	ScheduledAttemptInterval time.Duration `json:"scheduled-attempt-interval"`
 }
 
 type Validations struct {
@@ -165,9 +166,10 @@ const (
 	MetricsAddress = "metrics-address"
 	ProbesAddress  = "probes-address"
 
-	ValidationsTenantRequired = "validations.tenant.required"
-	SecretRotationMaxAge      = "secret-rotation.max-age"
-	SecretRotationCleanup     = "secret-rotation.cleanup"
+	ValidationsTenantRequired              = "validations.tenant.required"
+	SecretRotationMaxAge                   = "secret-rotation.max-age"
+	SecretRotationCleanup                  = "secret-rotation.cleanup"
+	SecretRotationScheduledAttemptInterval = "secret-rotation.scheduled-attempt-interval"
 )
 
 func init() {
@@ -214,6 +216,7 @@ func init() {
 
 	flag.Duration(SecretRotationMaxAge, 120*24*time.Hour, "Rotation interval; must be greater than zero and at most 8736h (364 days).")
 	flag.Bool(SecretRotationCleanup, true, "Clean up unused credentials between rotations.")
+	flag.Duration(SecretRotationScheduledAttemptInterval, 30*time.Second, "Minimum time between scheduled rotation attempts across all applications handled by this controller; explicit rotations and repairs are not limited; 0s disables the limit.")
 }
 
 func (c Config) Validate(required []string) error {
@@ -251,6 +254,9 @@ func (c Config) Validate(required []string) error {
 	}
 	if c.SecretRotation.MaxAge <= 0 || c.SecretRotation.MaxAge > maxSecretRotationAge {
 		return fmt.Errorf("'%s' must be greater than zero and no more than 364 days", SecretRotationMaxAge)
+	}
+	if c.SecretRotation.ScheduledAttemptInterval < 0 {
+		return fmt.Errorf("'%s' must not be negative", SecretRotationScheduledAttemptInterval)
 	}
 
 	return nil

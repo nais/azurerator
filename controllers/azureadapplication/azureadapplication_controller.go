@@ -1,10 +1,12 @@
 package azureadapplication
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/nais/liberator/pkg/events"
 	"github.com/nais/liberator/pkg/kubernetes"
 	log "github.com/sirupsen/logrus"
+	"golang.org/x/time/rate"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -45,6 +48,7 @@ import (
 
 const (
 	orphanedSecretCleanupGracePeriod = 5 * time.Minute
+	deferredRotationRequeueBase      = 15 * time.Minute
 	retryMinInterval                 = 1 * time.Second
 	retryMaxInterval                 = 15 * time.Minute
 )
@@ -61,6 +65,7 @@ type Reconciler struct {
 	Config            *config.Config
 	AzureOpenIDConfig config.AzureOpenIdConfig
 	Synchronizer      *synchronizer.Synchronizer
+	rotationLimiter   *rate.Limiter
 }
 
 // +kubebuilder:rbac:groups=nais.io,resources=AzureAdApplications,verbs=get;list;watch;create;update;patch;delete
@@ -68,6 +73,9 @@ type Reconciler struct {
 // +kubebuilder:rbac:groups=*,resources=events,verbs=get;list;watch;create;update
 
 func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
+	if interval := r.Config.SecretRotation.ScheduledAttemptInterval; interval > 0 {
+		r.rotationLimiter = rate.NewLimiter(rate.Every(interval), 1)
+	}
 	ratelimiter := workqueue.NewTypedItemExponentialFailureRateLimiter[ctrl.Request](retryMinInterval, retryMaxInterval)
 	opts := controller.Options{
 		MaxConcurrentReconciles: r.Config.Controller.MaxConcurrentReconciles,
@@ -119,11 +127,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		return ctrl.Result{}, nil
 	}
 
+	deferredRotationRequeueAfter := r.deferScheduledRotation(tx)
+	// controller-runtime cache resync events are ignored when EventFilter is used,
+	// so we requeue manually after a period of time to evaluate secret rotation
+	idleRequeueAfter := cmp.Or(
+		deferredRotationRequeueAfter,
+		customresources.SecretRotationCheckDelay(tx.Instance, r.Config.SecretRotation.MaxAge),
+	)
 	if delay := tx.Options.Process.Secret.ValidationDelay; delay > 0 {
 		tx.Logger.Debugf("deferring credential cleanup during post-rotation grace period: %v remaining", delay)
 		if !tx.Options.Process.Synchronize {
-			requeueAfter := customresources.SecretRotationCheckDelay(tx.Instance, r.Config.SecretRotation.MaxAge)
-			return ctrl.Result{RequeueAfter: min(delay, requeueAfter)}, nil
+			return ctrl.Result{RequeueAfter: min(delay, idleRequeueAfter)}, nil
 		}
 		if tx.Options.Process.Secret.Rotate {
 			if err := r.validateCredentials(tx); err != nil {
@@ -153,10 +167,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	// return early if no other operations needed
 	if !tx.Options.Process.Synchronize {
-		// controller-runtime cache resync events are ignored when EventFilter is used,
-		// so we requeue manually after a period of time to evaluate secret rotation
-		requeueAfter := customresources.SecretRotationCheckDelay(tx.Instance, r.Config.SecretRotation.MaxAge)
-		return ctrl.Result{RequeueAfter: requeueAfter}, nil
+		return ctrl.Result{RequeueAfter: idleRequeueAfter}, nil
 	}
 
 	err = r.Process(*tx)
@@ -165,7 +176,31 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	tx.Logger.Info("successfully synchronized")
-	return r.Complete(*tx)
+	result, err := r.Complete(*tx)
+	if err == nil && deferredRotationRequeueAfter > 0 && tx.Options.Process.Secret.Valid {
+		result.RequeueAfter = deferredRotationRequeueAfter
+	}
+	return result, err
+}
+
+func (r *Reconciler) deferScheduledRotation(tx *transaction.Transaction) time.Duration {
+	process := &tx.Options.Process
+	if r.rotationLimiter == nil {
+		return 0
+	}
+	eligible := process.Secret.ScheduledRotation && process.Secret.Valid && tx.ExistsInAzure
+	if !eligible || r.rotationLimiter.Allow() {
+		return 0
+	}
+
+	// Validate the existing credentials as usual, but don't check whether they're fit for promotion yet.
+	process.Secret.Rotate = false
+	// A spec change or resync request must still run. Validation can also request a repair.
+	process.Synchronize = process.Azure.Synchronize
+	// Each retry does Graph reads, so don't have the backlog compete for every slot.
+	delay := deferredRotationRequeueBase + rand.N(deferredRotationRequeueBase)
+	tx.Logger.Debugf("scheduled rotation rate limited, rechecking in %v", delay)
+	return delay
 }
 
 func (r *Reconciler) validateCredentials(tx *transaction.Transaction) error {

@@ -302,6 +302,12 @@ The operator rotates credentials when:
 
 The binary defaults `secret-rotation.max-age` to 120 days. The Helm chart defaults it to `168h` (seven days).
 See [configuration](configuration.md) for its limits.
+
+Credentials older than `secret-rotation.max-age` become eligible for rotation. When many applications are due at once, some may wait.
+`secret-rotation.scheduled-attempt-interval` limits how often each controller starts a scheduled rotation attempt across all its applications (`30s` by default; `0s` disables the limit).
+Explicit rotations and credential repairs are not limited.
+If an application must wait, the controller checks it again after 15–30 minutes. The random delay spreads out these checks.
+
 Each password and certificate expires in Entra ID one year after creation. `secret-rotation.max-age` does not change that expiry.
 
 Each Secret contains current and next passwords and certificates. Rotation makes the previous next password and certificate current without extending their expiry.

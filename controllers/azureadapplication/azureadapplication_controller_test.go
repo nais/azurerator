@@ -17,6 +17,7 @@ import (
 	"github.com/nais/liberator/pkg/logrus2logr"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -55,6 +56,7 @@ const (
 
 var (
 	cli            client.Client
+	reconciler     *controller.Reconciler
 	azureClient    = az.NewFakeAzureClient()
 	secretDataKeys = secrets.NewSecretDataKeys()
 )
@@ -377,6 +379,44 @@ func TestReconciler_UpdateAzureAdApplication_SpecChangeAndRotationDue_ShouldRota
 
 	newSecret := assertSecretExists(t, previousSecretName, instance)
 	assertSecretsAreRotated(t, previousSecret, newSecret)
+
+	// The first rotation used the permit. Another age-triggered rotation must wait,
+	// but an app update and a subsequent credential repair must both proceed.
+	updatedInstance.Status.SynchronizationSecretRotationTime = &expiredTime
+	if err := cli.Status().Update(context.Background(), updatedInstance); err != nil {
+		t.Fatalf("making credentials due again: %v", err)
+	}
+	t.Run("defers an overdue app with no spec change", func(t *testing.T) {
+		key := client.ObjectKeyFromObject(updatedInstance)
+		// Status-only updates don't enqueue a reconcile. Call it directly to check the delay.
+		result, err := reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, result.RequeueAfter, 15*time.Minute)
+		assert.Less(t, result.RequeueAfter, 30*time.Minute)
+
+		var current v1.AzureAdApplication
+		require.NoError(t, reconciler.Reader.Get(t.Context(), key, &current))
+		assert.Equal(t, &expiredTime, current.Status.SynchronizationSecretRotationTime)
+		var currentSecret corev1.Secret
+		secretKey := client.ObjectKey{Namespace: key.Namespace, Name: previousSecretName}
+		require.NoError(t, reconciler.Reader.Get(t.Context(), secretKey, &currentSecret))
+		assertSecretsAreNotRotated(t, newSecret, &currentSecret)
+	})
+
+	updatedInstance.Spec.LogoutUrl = "https://some-other-url/while-rotation-deferred"
+	deferred := updateApplication(t, updatedInstance, func(current *v1.AzureAdApplication) bool {
+		return current.Status.SynchronizationHash != updatedInstance.Status.SynchronizationHash
+	})
+	assert.Equal(t, &expiredTime, deferred.Status.SynchronizationSecretRotationTime)
+	assertSecretsAreNotRotated(t, newSecret, assertSecretExists(t, previousSecretName, deferred))
+
+	t.Cleanup(az.SetCredentialValidationResult(false))
+	deferred.Spec.LogoutUrl = "https://some-other-url/while-credentials-invalid"
+	repaired := updateApplication(t, deferred, func(current *v1.AzureAdApplication) bool {
+		return current.Status.SynchronizationHash != deferred.Status.SynchronizationHash
+	})
+	assert.True(t, repaired.Status.SynchronizationSecretRotationTime.After(expiredTime.Time))
+	assertSecretsAreAdded(t, newSecret, assertSecretExists(t, previousSecretName, repaired))
 }
 
 func TestReconciler_UpdateAzureAdApplication_NewSecretNameAndRotationDue_ShouldRotateCredentials(t *testing.T) {
@@ -761,6 +801,7 @@ func setup() (*envtest.Environment, error) {
 		return nil, err
 	}
 	azureratorCfg.SecretRotation.MaxAge = maxSecretAge
+	azureratorCfg.SecretRotation.ScheduledAttemptInterval = time.Hour
 	azureratorCfg.Azure.Tenant.Id = "some-id"
 	azureratorCfg.ClusterName = "test-cluster"
 	azureratorCfg.Controller.SweepInterval = 3 * time.Second
@@ -768,7 +809,7 @@ func setup() (*envtest.Environment, error) {
 	azureOpenIDConfig := fake.AzureOpenIdConfig()
 	syncer := synchronizer.New(azureratorCfg.ClusterName, mgr.GetClient(), mgr.GetAPIReader())
 
-	err = (&controller.Reconciler{
+	reconciler = &controller.Reconciler{
 		Client:            cli,
 		Reader:            mgr.GetAPIReader(),
 		Scheme:            mgr.GetScheme(),
@@ -777,8 +818,8 @@ func setup() (*envtest.Environment, error) {
 		Config:            azureratorCfg,
 		AzureOpenIDConfig: azureOpenIDConfig,
 		Synchronizer:      syncer,
-	}).SetupWithManager(mgr)
-	if err != nil {
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return nil, err
 	}
 

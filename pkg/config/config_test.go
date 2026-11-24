@@ -10,6 +10,32 @@ import (
 	"github.com/nais/azureator/pkg/config"
 )
 
+func TestValidateSecretRotationScheduledAttemptInterval(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		interval time.Duration
+		valid    bool
+	}{
+		{name: "zero disables", interval: 0, valid: true},
+		{name: "positive", interval: 10 * time.Second, valid: true},
+		{name: "negative", interval: -time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := config.Config{
+				Azure:          config.AzureConfig{Delay: config.AzureDelay{CredentialGracePeriod: time.Minute}},
+				SecretRotation: config.SecretRotation{MaxAge: time.Hour, ScheduledAttemptInterval: test.interval},
+			}
+			err := cfg.Validate(nil)
+			if test.valid {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), config.SecretRotationScheduledAttemptInterval)
+			}
+		})
+	}
+}
+
 func TestValidateSecretRotationMaxAge(t *testing.T) {
 	for _, test := range []struct {
 		name   string
