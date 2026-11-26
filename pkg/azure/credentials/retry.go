@@ -45,14 +45,14 @@ func RetryGraph(ctx context.Context, logger log.FieldLogger, operation string, f
 	backoff := retry.WithMaxRetries(4, retry.WithCappedDuration(20*time.Second,
 		retry.WithJitterPercent(20, retry.NewExponential(time.Second)),
 	))
-	backoffWithRetryAfter := retry.BackoffFunc(func() (time.Duration, bool) {
-		next, stop := backoff.Next()
+	backoffWithRetryAfter := func(retries uint64) (time.Duration, bool) {
+		next, stop := backoff(retries)
 		if retryAfter > next {
 			next = retryAfter
 		}
 		retryAfter = 0
 		return next, stop
-	})
+	}
 	return retry.Do(ctx, backoffWithRetryAfter, func(ctx context.Context) error {
 		attempt++
 		err := fn(ctx)

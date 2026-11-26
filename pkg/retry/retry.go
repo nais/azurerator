@@ -8,7 +8,8 @@ import (
 )
 
 type Backoff struct {
-	b retry.Backoff
+	b           retry.Backoff
+	maxDuration time.Duration
 }
 
 func RetryableError(err error) error {
@@ -27,10 +28,15 @@ func Fibonacci(base time.Duration) Backoff {
 }
 
 func (in Backoff) WithMaxDuration(timeout time.Duration) Backoff {
-	in.b = retry.WithMaxDuration(timeout, in.b)
+	in.maxDuration = timeout
 	return in
 }
 
 func (in Backoff) Do(ctx context.Context, f retry.RetryFunc) error {
+	if in.maxDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, in.maxDuration)
+		defer cancel()
+	}
 	return retry.Do(ctx, in.b, f)
 }

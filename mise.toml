@@ -4,13 +4,13 @@ pin = true
 [tools]
 go = "1.27.4"
 helm = "4.3.2"
-kubectl = "1.37.2"
+kubectl = "1.37.3"
 "go:github.com/sethvargo/ratchet" = "0.12.0"
-"go:golang.org/x/tools/cmd/deadcode" = "0.52.0"
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
+"go:golang.org/x/tools/cmd/deadcode" = "0.53.0"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
 "go:honnef.co/go/tools/cmd/staticcheck" = "0.8.2"
 "go:mvdan.cc/gofumpt" = "0.12.0"
-"go:sigs.k8s.io/controller-runtime/tools/setup-envtest" = "0.25.2"
+"go:sigs.k8s.io/controller-runtime/tools/setup-envtest" = "0.25.3"
 
 [tasks."build"]
 description = "Build the manager binary"
