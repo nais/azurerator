@@ -41,10 +41,17 @@ At minimum, the following configuration must be provided:
 - `azure.tenant.id`
 - `cluster-name`
 
-Additionally, one of the following authentication methods must be configured:
+`azure.auth.method` selects exactly one client authentication method, which requires its own setting:
 
-- `azure.auth.client-secret` (default, when Google auth is not enabled)
-- `azure.auth.google.project-id` (when `azure.auth.google.enabled` is `true`)
+| Method                    | Required setting                    | Client assertion                                                                  |
+|---------------------------|-------------------------------------|-----------------------------------------------------------------------------------|
+| `client-secret` (default) | `azure.auth.client-secret`          | None; uses the client secret                                                      |
+| `google`                  | `azure.auth.google.project-id`      | Google service account ID token                                                   |
+| `kubernetes`              | `azure.auth.kubernetes.token-path`  | Projected Kubernetes service account token, re-read from the file on each request |
+
+The `google` and `kubernetes` methods require a federated identity credential on Azurerator's own app registration with the audience `api://AzureADTokenExchange`.
+For `kubernetes`, the issuer is the cluster's service account issuer, which Entra ID must be able to reach to fetch its JWKS, and the subject is `system:serviceaccount:<namespace>:<service account name>`.
+The token must be projected with the audience `api://AzureADTokenExchange`.
 
 ## All Flags
 
@@ -52,8 +59,10 @@ Additionally, one of the following authentication methods must be configured:
 |---------------------------------------------------------|----------|--------------------|-----------------------------------------------------------------------------|
 | `--azure.auth.client-id`                                | string   |                    | Client ID for authentication                                                |
 | `--azure.auth.client-secret`                            | string   |                    | Client secret for authentication                                            |
-| `--azure.auth.google.enabled`                           | bool     | `false`            | Use Google credentials as federated credentials for auth                    |
+| `--azure.auth.google.enabled`                           | bool     | `false`            | Deprecated: maps to `--azure.auth.method=google`                            |
 | `--azure.auth.google.project-id`                        | string   |                    | Google Project ID for Service Account when using federated credentials      |
+| `--azure.auth.kubernetes.token-path`                    | string   |                    | Path to a projected service account token used as client assertion          |
+| `--azure.auth.method`                                   | string   | `client-secret`    | Client authentication method: `client-secret`, `google` or `kubernetes`     |
 | `--azure.delay.between-modifications`                   | duration | `10s`              | Delay between modification operations to the Graph API                      |
 | `--azure.delay.credential-grace-period`                 | duration | `1m`               | Time after a credential write before credential validation and cleanup      |
 | `--azure.features.app-role-assignment-required.enabled` | bool     | `false`            | Enable `appRoleAssignmentRequired` for service principals                   |

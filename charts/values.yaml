@@ -25,8 +25,9 @@ global:
       enabled:
     groupsAssignment:
       enabled:
+  azure:
+    authMethod:
   google:
-    federatedAuth:
     projectID:
   image:
     repository:
@@ -39,8 +40,10 @@ alerts:
   enabled: true
   failedProcessingThreshold: 50
 azure:
+  # client-secret, google (federated Google service account) or kubernetes (federated projected service account token)
+  authMethod: client-secret
   clientID: # required
-  clientSecret: # required if google.federatedAuth is disabled
+  clientSecret: # required if authMethod is client-secret
   delay:
     betweenModifications: 10s
     credentialGracePeriod: 1m
@@ -71,8 +74,7 @@ features:
     enabled: true
     allUsersGroupIDs: []
 google:
-  federatedAuth: false
-  projectID: # required if google.federatedAuth is enabled
+  projectID: # required if azure.authMethod is google
 image:
   repository: europe-north1-docker.pkg.dev/nais-io/nais/images/azurerator
   tag: latest

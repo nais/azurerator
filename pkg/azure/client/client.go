@@ -86,14 +86,7 @@ func (c Client) ServicePrincipal() serviceprincipal.ServicePrincipal {
 }
 
 func New(ctx context.Context, cfg *config.AzureConfig) (azure.Client, error) {
-	var ts oauth2.TokenSource
-	var err error
-
-	if cfg.Auth.Google.Enabled {
-		ts, err = NewGoogleFederatedCredentialsTokenSource(ctx, cfg)
-	} else {
-		ts, err = NewClientCredentialsTokenSource(ctx, cfg)
-	}
+	ts, err := newTokenSource(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("creating graph client: %w", err)
 	}

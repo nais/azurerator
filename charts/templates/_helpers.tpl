@@ -62,3 +62,14 @@ Create the name of the service account to use
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
+
+{{/*
+Client authentication method for Azure AD: client-secret, google or kubernetes.
+*/}}
+{{- define "azurerator.authMethod" -}}
+{{- $method := .Values.global.azure.authMethod | default .Values.azure.authMethod }}
+{{- if not (has $method (list "client-secret" "google" "kubernetes")) }}
+{{- fail (printf "azure.authMethod must be one of client-secret, google or kubernetes, got %q." $method) }}
+{{- end }}
+{{- $method }}
+{{- end }}

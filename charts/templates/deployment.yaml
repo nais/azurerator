@@ -67,6 +67,11 @@ spec:
               readOnly: true
             - mountPath: /tmp
               name: writable-tmp
+            {{- if eq (include "azurerator.authMethod" .) "kubernetes" }}
+            - mountPath: /var/run/secrets/azurerator
+              name: azure-federated-token
+              readOnly: true
+            {{- end }}
       securityContext:
         fsGroup: 1069
         fsGroupChangePolicy: OnRootMismatch
@@ -78,3 +83,12 @@ spec:
             secretName: {{ include "azurerator.fullname" . }}-env
         - name: writable-tmp
           emptyDir: {}
+        {{- if eq (include "azurerator.authMethod" .) "kubernetes" }}
+        - name: azure-federated-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  audience: api://AzureADTokenExchange
+                  expirationSeconds: 600
+        {{- end }}

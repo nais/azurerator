@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -15,7 +17,20 @@ import (
 
 var scopes = []string{msauth.DefaultMSGraphScope}
 
-func NewClientCredentialsTokenSource(ctx context.Context, cfg *config.AzureConfig) (oauth2.TokenSource, error) {
+func newTokenSource(ctx context.Context, cfg *config.AzureConfig) (oauth2.TokenSource, error) {
+	switch cfg.Auth.Method {
+	case config.AuthMethodClientSecret:
+		return newClientCredentialsTokenSource(ctx, cfg)
+	case config.AuthMethodGoogle:
+		return newGoogleFederatedCredentialsTokenSource(ctx, cfg)
+	case config.AuthMethodKubernetes:
+		return newKubernetesFederatedCredentialsTokenSource(ctx, cfg)
+	default:
+		return nil, fmt.Errorf("unsupported auth method %q", cfg.Auth.Method)
+	}
+}
+
+func newClientCredentialsTokenSource(ctx context.Context, cfg *config.AzureConfig) (oauth2.TokenSource, error) {
 	m := msauth.NewManager()
 	ts, err := m.ClientCredentialsGrant(ctx, cfg.Tenant.Id, cfg.Auth.ClientId, cfg.Auth.ClientSecret, scopes)
 	if err != nil {
@@ -25,13 +40,14 @@ func NewClientCredentialsTokenSource(ctx context.Context, cfg *config.AzureConfi
 	return ts, nil
 }
 
-type GoogleFederatedCredentialTokenSource struct {
+// assertionTokenSource exchanges a federated client assertion for a Microsoft Graph access token.
+type assertionTokenSource struct {
 	cred *azidentity.ClientAssertionCredential
 	ctx  context.Context
 	opts policy.TokenRequestOptions
 }
 
-func (in *GoogleFederatedCredentialTokenSource) Token() (*oauth2.Token, error) {
+func (in *assertionTokenSource) Token() (*oauth2.Token, error) {
 	tok, err := in.cred.GetToken(in.ctx, in.opts)
 	if err != nil {
 		return nil, fmt.Errorf("fetching azure token: %w", err)
@@ -44,7 +60,24 @@ func (in *GoogleFederatedCredentialTokenSource) Token() (*oauth2.Token, error) {
 	}, nil
 }
 
-func NewGoogleFederatedCredentialsTokenSource(ctx context.Context, cfg *config.AzureConfig) (oauth2.TokenSource, error) {
+func newAssertionTokenSource(ctx context.Context, cfg *config.AzureConfig, assertion func(context.Context) (string, error)) (oauth2.TokenSource, error) {
+	cred, err := azidentity.NewClientAssertionCredential(cfg.Tenant.Id, cfg.Auth.ClientId, assertion, nil)
+	if err != nil {
+		return nil, fmt.Errorf("creating azure assertion credential: %w", err)
+	}
+
+	ts := &assertionTokenSource{
+		cred: cred,
+		ctx:  ctx,
+		opts: policy.TokenRequestOptions{
+			Scopes: scopes,
+		},
+	}
+
+	return oauth2.ReuseTokenSource(nil, ts), nil
+}
+
+func newGoogleFederatedCredentialsTokenSource(ctx context.Context, cfg *config.AzureConfig) (oauth2.TokenSource, error) {
 	googleTokenSource, err := impersonate.IDTokenSource(ctx, impersonate.IDTokenConfig{
 		Audience:        "api://AzureADTokenExchange",
 		TargetPrincipal: fmt.Sprintf("azurerator@%s.iam.gserviceaccount.com", cfg.Auth.Google.ProjectID),
@@ -54,27 +87,34 @@ func NewGoogleFederatedCredentialsTokenSource(ctx context.Context, cfg *config.A
 		return nil, fmt.Errorf("creating google token source: %w", err)
 	}
 
-	googleAssertion := func(ctx context.Context) (string, error) {
+	return newAssertionTokenSource(ctx, cfg, func(ctx context.Context) (string, error) {
 		t, err := googleTokenSource.Token()
 		if err != nil {
 			return "", fmt.Errorf("fetching google token: %w", err)
 		}
 
 		return t.AccessToken, nil
-	}
+	})
+}
 
-	cred, err := azidentity.NewClientAssertionCredential(cfg.Tenant.Id, cfg.Auth.ClientId, googleAssertion, nil)
+// newKubernetesFederatedCredentialsTokenSource uses a projected service account token as the client assertion.
+func newKubernetesFederatedCredentialsTokenSource(ctx context.Context, cfg *config.AzureConfig) (oauth2.TokenSource, error) {
+	return newAssertionTokenSource(ctx, cfg, func(ctx context.Context) (string, error) {
+		return readServiceAccountToken(cfg.Auth.Kubernetes.TokenPath)
+	})
+}
+
+// readServiceAccountToken reads the token on every call because the kubelet rotates it in place.
+func readServiceAccountToken(path string) (string, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("creating azure assertion credential: %w", err)
+		return "", fmt.Errorf("reading service account token file %q: %w", path, err)
 	}
 
-	ts := &GoogleFederatedCredentialTokenSource{
-		cred: cred,
-		ctx:  ctx,
-		opts: policy.TokenRequestOptions{
-			Scopes: scopes,
-		},
+	token := strings.TrimSpace(string(b))
+	if token == "" {
+		return "", fmt.Errorf("service account token file %q is empty", path)
 	}
 
-	return oauth2.ReuseTokenSource(nil, ts), nil
+	return token, nil
 }

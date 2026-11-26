@@ -49,9 +49,24 @@ func (a AzureTenant) String() string {
 }
 
 type AzureAuth struct {
-	ClientId     string     `json:"client-id"`
-	ClientSecret string     `json:"client-secret"`
-	Google       GoogleAuth `json:"google"`
+	ClientId     string         `json:"client-id"`
+	Method       AuthMethod     `json:"method"`
+	ClientSecret string         `json:"client-secret"`
+	Google       GoogleAuth     `json:"google"`
+	Kubernetes   KubernetesAuth `json:"kubernetes"`
+}
+
+// AuthMethod selects how Azurerator authenticates its own client against Microsoft Entra ID.
+type AuthMethod string
+
+const (
+	AuthMethodClientSecret AuthMethod = "client-secret"
+	AuthMethodGoogle       AuthMethod = "google"
+	AuthMethodKubernetes   AuthMethod = "kubernetes"
+)
+
+type KubernetesAuth struct {
+	TokenPath string `json:"token-path"`
 }
 
 type AzureDelay struct {
@@ -104,6 +119,7 @@ type GroupMembershipClaim struct {
 }
 
 type GoogleAuth struct {
+	// Deprecated: use AzureAuth.Method instead.
 	Enabled   bool   `json:"enabled"`
 	ProjectID string `json:"project-id"`
 }
@@ -137,8 +153,10 @@ type Validation struct {
 const (
 	AzureClientId                                 = "azure.auth.client-id"
 	AzureClientSecret                             = "azure.auth.client-secret"
+	AzureAuthMethod                               = "azure.auth.method"
 	AzureAuthGoogleEnabled                        = "azure.auth.google.enabled"
 	AzureAuthGoogleProjectID                      = "azure.auth.google.project-id"
+	AzureAuthKubernetesTokenPath                  = "azure.auth.kubernetes.token-path"
 	AzureTenantId                                 = "azure.tenant.id"
 	AzureTenantName                               = "azure.tenant.name"
 	AzurePermissionGrantResourceId                = "azure.permissiongrant-resource-id"
@@ -178,8 +196,10 @@ func init() {
 
 	flag.String(AzureClientId, "", "Client ID for Azure AD authentication")
 	flag.String(AzureClientSecret, "", "Client secret for Azure AD authentication")
-	flag.Bool(AzureAuthGoogleEnabled, false, "Use Google credentials with as federated credentials for auth.")
+	flag.String(AzureAuthMethod, "", "Client authentication method for Azure AD: 'client-secret', 'google' or 'kubernetes'. Defaults to 'client-secret', or 'google' if the deprecated '"+AzureAuthGoogleEnabled+"' is true.")
+	flag.Bool(AzureAuthGoogleEnabled, false, "Deprecated: use '"+AzureAuthMethod+"=google' instead.")
 	flag.String(AzureAuthGoogleProjectID, "", "Google Project ID for Service Account when using federated credentials.")
+	flag.String(AzureAuthKubernetesTokenPath, "", "Path to a projected Kubernetes service account token used as a federated client assertion.")
 
 	flag.String(AzureTenantId, "", "Tenant ID for Azure AD")
 	flag.String(AzureTenantName, "", "Alias/name of tenant for Azure AD")
@@ -244,6 +264,12 @@ func (c Config) Validate(required []string) error {
 		return errors.New("missing configuration values")
 	}
 
+	switch c.Azure.Auth.Method {
+	case AuthMethodClientSecret, AuthMethodGoogle, AuthMethodKubernetes:
+	default:
+		return fmt.Errorf("'%s' must be one of '%s', '%s' or '%s', got '%s'", AzureAuthMethod, AuthMethodClientSecret, AuthMethodGoogle, AuthMethodKubernetes, c.Azure.Auth.Method)
+	}
+
 	if c.Azure.Features.ClaimsMappingPolicies.Enabled && len(c.Azure.Features.ClaimsMappingPolicies.ID) == 0 {
 		return fmt.Errorf("'%s' cannot be empty when '%s' is true", AzureFeaturesClaimsMappingPoliciesID, AzureFeaturesClaimsMappingPoliciesEnabled)
 	}
@@ -269,7 +295,25 @@ func New() (*Config, error) {
 		return nil, err
 	}
 
+	if err := cfg.Azure.Auth.resolveMethod(); err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
+}
+
+func (a *AzureAuth) resolveMethod() error {
+	if a.Google.Enabled {
+		log.Warnf("'%s' is deprecated; set '%s' to '%s' instead", AzureAuthGoogleEnabled, AzureAuthMethod, AuthMethodGoogle)
+		if a.Method != "" && a.Method != AuthMethodGoogle {
+			return fmt.Errorf("'%s' conflicts with '%s' set to '%s'", AzureAuthGoogleEnabled, AzureAuthMethod, a.Method)
+		}
+		a.Method = AuthMethodGoogle
+	}
+	if a.Method == "" {
+		a.Method = AuthMethodClientSecret
+	}
+	return nil
 }
 
 func DefaultConfig() (*Config, error) {
@@ -292,10 +336,13 @@ func DefaultConfig() (*Config, error) {
 		ClusterName,
 	}
 
-	if cfg.Azure.Auth.Google.Enabled {
-		required = append(required, AzureAuthGoogleProjectID)
-	} else {
+	switch cfg.Azure.Auth.Method {
+	case AuthMethodClientSecret:
 		required = append(required, AzureClientSecret)
+	case AuthMethodGoogle:
+		required = append(required, AzureAuthGoogleProjectID)
+	case AuthMethodKubernetes:
+		required = append(required, AzureAuthKubernetesTokenPath)
 	}
 
 	err = cfg.Validate(required)

@@ -4,6 +4,10 @@ dependencies:
 environmentKinds:
   - tenant
 values:
+  azure.authMethod:
+    description: Client authentication method for Azure AD
+    computed:
+      template: '"google"'
   azure.clientID:
     required: true
     config:
@@ -35,10 +39,6 @@ values:
     required: true
     config:
       type: string_array
-  google.federatedAuth:
-    description: Enable client authentication using federated Google credentials
-    computed:
-      template: "true"
   google.projectID:
     computed:
       template: '"{{.Env.project_id}}"'
