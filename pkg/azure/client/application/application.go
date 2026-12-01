@@ -242,13 +242,17 @@ func (a application) GetByClientId(ctx context.Context, id azure.ClientId) (msgr
 	return *application, nil
 }
 
-// - we _CANNOT_ delete a disabled PermissionScope that has been granted to any pre-authorized app
-// - we _CAN_ however delete a disabled AppRole _without_ removing the associated approleassignments first
+// RemoveDisabledPermissions removes disabled app roles and permission scopes in a single PATCH.
+// Separate back-to-back PATCHes can silently overwrite each other in Graph.
+// Disabled scopes cannot be removed while they are granted to pre-authorized apps.
 func (a application) RemoveDisabledPermissions(tx transaction.Transaction, application msgraph.Application) error {
 	objectId := tx.Instance.GetObjectId()
 
 	scopes := permissionscope.RemoveDisabled(application)
 	roles := approle.RemoveDisabled(application)
+	if len(roles) == len(application.AppRoles) && len(scopes) == len(application.API.OAuth2PermissionScopes) {
+		return nil
+	}
 
 	patchedApp := util.EmptyApplication().
 		PermissionScopes(scopes).
@@ -257,7 +261,6 @@ func (a application) RemoveDisabledPermissions(tx transaction.Transaction, appli
 	if err := a.Patch(tx.Ctx, objectId, patchedApp); err != nil {
 		return fmt.Errorf("removing disabled permissions: %w", err)
 	}
-
 	return nil
 }
 

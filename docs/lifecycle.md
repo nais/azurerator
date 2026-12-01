@@ -241,6 +241,11 @@ See <https://learn.microsoft.com/en-us/graph/api/resources/federatedidentitycred
 `spec.claims.groups[]` is a list of Object IDs that reference Entra ID groups to be assigned to the _Service Principal_
 belonging to the `AzureAdApplication`.
 
+Azurerator grants group access without assigning a named app role. Azurerator manages the app roles on the application
+authoritatively; app roles added outside Azurerator are not supported and are removed. Removal happens before group
+assignment because a role that accepts `User` members blocks new group assignments, even when disabled. If Graph has not
+yet propagated the removal to the service principal, the assignment fails and the next reconciliation succeeds.
+
 All groups assigned are emitted through the `groups` claim for tokens issued to the Application. This can for example be
 used to restrict access to an Application.
 

@@ -236,10 +236,6 @@ func (c Client) Update(tx transaction.Transaction) (*result.Application, error) 
 		return nil, err
 	}
 
-	if err := c.Application().RemoveDisabledPermissions(tx, *app); err != nil {
-		return nil, err
-	}
-
 	return &result.Application{
 		ClientId:           clientId,
 		ObjectId:           objectId,
@@ -289,6 +285,12 @@ func (c Client) process(tx transaction.Transaction, app *msgraph.Application) (*
 		if err := c.ServicePrincipal().Policies().Process(tx, c.config.Features.ClaimsMappingPolicies.ID); err != nil {
 			return nil, fmt.Errorf("processing service principal policies: %w", err)
 		}
+	}
+
+	// Remove disabled permissions after pre-authorized apps are reconciled, and before groups:
+	// a disabled role that accepts User members still blocks all-zero group assignments.
+	if err := c.Application().RemoveDisabledPermissions(tx, *app); err != nil {
+		return nil, err
 	}
 
 	if c.config.Features.GroupsAssignment.Enabled {

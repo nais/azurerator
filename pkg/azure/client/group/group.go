@@ -51,8 +51,7 @@ func (g group) Process(tx transaction.Transaction) error {
 		return err
 	}
 
-	// TODO(tronghn): if there exists an AppRole where AllowedMemberTypes includes "User", then we cannot use the default AppRole `00000000-0000-0000-0000-000000000000`.
-	//  Should ensure that a default group role is created and used for this case.
+	// Assign groups to the application without granting a named app role.
 	roles := make(permissions.Permissions)
 	roles.Add(permissions.FromAppRole(approle.DefaultGroupRole()))
 
